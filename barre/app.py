@@ -939,16 +939,21 @@ class Barre(QWidget):
         self._placer(total_icones)
 
     # ------------------------------------------------------------ position
-    def _ecran_cible(self) -> QRect:
+    def _screen_cible(self):
         ecrans = QApplication.screens()
         if self.r.ecran:
             for e in ecrans:
                 if e.name() == self.r.ecran:
-                    return e.availableGeometry()
-        return QApplication.primaryScreen().availableGeometry()
+                    return e
+        return QApplication.primaryScreen()
+
+    def _ecran_cible(self) -> QRect:
+        return self._screen_cible().availableGeometry()
 
     def _placer(self, total_icones: int | None = None) -> None:
-        ecran = self._ecran_cible()
+        scr = self._screen_cible()
+        ecran = scr.availableGeometry()
+        reel = scr.geometry()
         horiz = self.r.bord in HORIZONTAL
         bords = 2 * (self.marge_ombre + 6)
         h_icone = int(self.r.taille * 1.45) + (14 if self.r.afficher_noms else 0)
@@ -978,12 +983,18 @@ class Barre(QWidget):
             x = ecran.x() + (ecran.width() - longueur) // 2
             y = ecran.y() - self.marge_ombre if self.r.bord == "haut" else ecran.bottom() - cote + self.marge_ombre + 1
             geo = QRect(x, y, longueur, cote)
-            bande = QRect(x, ecran.y(), longueur, 6) if self.r.bord == "haut" else QRect(x, ecran.bottom() - 5, longueur, 6)
+            if self.r.bord == "haut":
+                bande = QRect(x, reel.y(), longueur, max(8, ecran.y() - reel.y() + 8))
+            else:
+                bande = QRect(x, ecran.bottom() - 8, longueur, max(8, reel.bottom() - ecran.bottom() + 9))
         else:
             y = ecran.y() + (ecran.height() - longueur) // 2
             x = ecran.x() - self.marge_ombre if self.r.bord == "gauche" else ecran.right() - cote + self.marge_ombre + 1
             geo = QRect(x, y, cote, longueur)
-            bande = QRect(ecran.x(), y, 6, longueur) if self.r.bord == "gauche" else QRect(ecran.right() - 5, y, 6, longueur)
+            if self.r.bord == "gauche":
+                bande = QRect(reel.x(), y, max(8, ecran.x() - reel.x() + 8), longueur)
+            else:
+                bande = QRect(ecran.right() - 8, y, max(8, reel.right() - ecran.right() + 9), longueur)
         self.zone_appel = bande
         self.setGeometry(geo)
         self.setVisible(not (self.r.masquage and self.repliee))
