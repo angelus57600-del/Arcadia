@@ -17,13 +17,14 @@ from pathlib import Path
 
 from PySide6.QtCore import (
     QAbstractNativeEventFilter, QEasingCurve, QFileInfo, QFileSystemWatcher, QMimeData,
-    QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QVariantAnimation, Signal,
+    QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import QAction, QColor, QCursor, QDrag, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QToolTip, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider,
+    QToolTip, QVBoxLayout, QWidget,
 )
 
 from barre import core
@@ -210,11 +211,14 @@ class Icone(QWidget):
         self.update()
         donnees = QMimeData()
         donnees.setData(MIME_ICONE, self.chemin.name.encode("utf-8"))
+        donnees.setUrls([QUrl.fromLocalFile(str(self.chemin))])
         glisse = QDrag(self)
         glisse.setMimeData(donnees)
         glisse.setPixmap(self.icone.pixmap(QSize(self.r.taille, self.r.taille)))
         glisse.setHotSpot(QPoint(self.r.taille // 2, self.r.taille // 2))
-        glisse.exec(Qt.DropAction.MoveAction)
+        glisse.exec(Qt.DropAction.MoveAction | Qt.DropAction.CopyAction, Qt.DropAction.MoveAction)
+        barre = self.window()
+        QTimer.singleShot(200, lambda c=self.chemin, b=barre: b.remplir() if hasattr(b, "remplir") and not c.exists() else None)
 
     def mouseReleaseEvent(self, e) -> None:
         self._enfonce = False
@@ -353,10 +357,39 @@ class Loupe(QPushButton):
 
 
 class Onglet(QPushButton):
-    def __init__(self, texte: str) -> None:
+    def __init__(self, texte: str, barre: "Barre | None" = None) -> None:
         super().__init__(texte)
+        self.categorie = texte
+        self.barre = barre
         self.setCheckable(True)
+        self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def dragEnterEvent(self, e) -> None:
+        if e.mimeData().hasFormat(MIME_ICONE) or e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e) -> None:
+        if e.mimeData().hasFormat(MIME_ICONE) or e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        if self.barre is None:
+            return
+        if e.mimeData().hasFormat(MIME_ICONE):
+            nom = bytes(e.mimeData().data(MIME_ICONE)).decode("utf-8")
+            src = next((core.dossier(c) / nom for c in core.categories() if (core.dossier(c) / nom).exists()), None)
+            if src is not None and src.parent.name != self.categorie:
+                core.changer_categorie(src, self.categorie)
+                e.acceptProposedAction()
+                QTimer.singleShot(0, self.barre.remplir)
+            return
+        for url in e.mimeData().urls():
+            chemin = Path(url.toLocalFile())
+            if chemin.is_file() and chemin.suffix.lower() in core.EXTENSIONS:
+                core.ajouter(chemin, self.categorie)
+        e.acceptProposedAction()
+        QTimer.singleShot(0, self.barre.remplir)
 
 
 class ZoneDefilante(QScrollArea):
@@ -562,21 +595,34 @@ class PanneauParametres(QWidget):
         lay.addWidget(lbl_act)
         g1 = QHBoxLayout()
         g1.setSpacing(6)
-        b_style = QPushButton("Style & couleurs…")
+        b_style = QPushButton("Style, couleurs…")
         b_style.clicked.connect(lambda: (self.close(), self.barre._ouvrir_style()))
+        b_org = QPushButton("Organiser la barre…")
+        b_org.clicked.connect(lambda: (self.close(), self.barre._ouvrir_organiser()))
+        g1.addWidget(b_style)
+        g1.addWidget(b_org)
+        lay.addLayout(g1)
+
+        g1b = QHBoxLayout()
+        g1b.setSpacing(6)
         b_cat = QPushButton("Nouvelle catégorie…")
         b_cat.clicked.connect(lambda: (self.close(), self.barre._nouvelle_categorie()))
-        g1.addWidget(b_style)
-        g1.addWidget(b_cat)
-        lay.addLayout(g1)
+        b_act_ico = QPushButton("Actualiser icônes")
+        b_act_ico.clicked.connect(lambda: (self.close(), self.barre._actualiser_icones()))
+        g1b.addWidget(b_cat)
+        g1b.addWidget(b_act_ico)
+        lay.addLayout(g1b)
 
         g2 = QHBoxLayout()
         g2.setSpacing(6)
         b_ranger = QPushButton("Ranger bureau…")
         b_ranger.clicked.connect(lambda: (self.close(), self.barre._ranger_bureau()))
-        b_dossier = QPushButton("Dossier raccourcis")
+        b_nettoyer = QPushButton("Nettoyer doublons")
+        b_nettoyer.clicked.connect(lambda: (self.close(), self.barre._nettoyer_doublons()))
+        b_dossier = QPushButton("Dossier")
         b_dossier.clicked.connect(lambda: (self.close(), core.ouvrir_emplacement(core.dossier(self.barre.r.categorie))))
         g2.addWidget(b_ranger)
+        g2.addWidget(b_nettoyer)
         g2.addWidget(b_dossier)
         lay.addLayout(g2)
 
@@ -731,7 +777,6 @@ class Barre(QWidget):
         self.layout_outils.setContentsMargins(0, 0, 0, 0)
         self.layout_outils.setSpacing(6)
         self.layout_outils.addWidget(self.recherche)
-        self.layout_outils.addWidget(self.btn_firefox)
         self.layout_outils.addWidget(self.btn_maj)
         self.layout_outils.addWidget(self.loupe)
         self.layout_outils.addWidget(self.roue)
@@ -752,7 +797,7 @@ class Barre(QWidget):
                 item.widget().deleteLater()
         self.onglets.clear()
         for cat in core.categories():
-            bouton = Onglet(cat)
+            bouton = Onglet(cat, self)
             bouton.clicked.connect(lambda _=False, c=cat: self.choisir(c))
             self.onglets[cat] = bouton
             self.tetes.addWidget(bouton)
@@ -760,6 +805,12 @@ class Barre(QWidget):
     # ------------------------------------------------------------ recherche
     def _liste(self, categorie: str | None = None) -> list[Path]:
         texte = self.recherche.text().strip().lower() if self.recherche.isVisible() else ""
+        if texte and categorie is None and not self.r.affichage_en_ligne:
+            # Recherche globale dans toutes les categories quand l'utilisateur tape un nom.
+            tous: list[Path] = []
+            for cat in core.categories():
+                tous.extend(c for c in core.elements(cat) if texte in core.nom(c).lower())
+            return tous
         cat = categorie or self.r.categorie
         liste = core.elements(cat)
         return [c for c in liste if texte in core.nom(c).lower()] if texte else liste
@@ -832,7 +883,7 @@ class Barre(QWidget):
             bouton.setText(cat)
             bouton.setVisible(not en_ligne)
         self.recherche.setVisible(True)
-        self.btn_firefox.setVisible(True)
+        self.btn_firefox.setVisible(False)
         self.loupe.setVisible(False)
         self.recherche.setFixedWidth(155 if horiz else 108)
 
@@ -1207,7 +1258,20 @@ class Barre(QWidget):
         menu.addAction("Ouvrir l'emplacement", lambda: core.ouvrir_emplacement(chemin))
         menu.addSeparator()
         menu.addAction("Remettre sur le bureau", lambda: (core.remettre_sur_bureau(chemin), self.remplir()))
+        menu.addAction("Mettre à la corbeille", lambda: self._supprimer_icone(chemin))
         menu.exec(pos)
+
+    def _supprimer_icone(self, chemin: Path) -> None:
+        try:
+            core.mettre_a_la_corbeille(chemin)
+            self.remplir()
+        except OSError as exc:
+            QMessageBox.warning(self._parent_dialogue(), "Arcadia", str(exc))
+
+    def _nettoyer_doublons(self) -> None:
+        bilan = core.nettoyer_et_reclasser()
+        QMessageBox.information(self._parent_dialogue(), "Arcadia — Nettoyage", bilan)
+        self.remplir()
 
     def contextMenuEvent(self, e) -> None:
         self._menu_principal(e.globalPos())
@@ -1386,6 +1450,18 @@ class Barre(QWidget):
             self.appliquer()
             QMessageBox.information(parent, "Arcadia", "Configuration restaurée.")
 
+    def _actualiser_icones(self) -> None:
+        _CACHE_ICONES.clear()
+        core.indexer_raccourcis()
+        self.remplir()
+
+    def _ouvrir_organiser(self) -> None:
+        dlg = DialogueOrganiser(self.r.accent, None)
+        dlg.setWindowFlags(dlg.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
+        self._centrer_dialogue(dlg)
+        dlg.exec()
+        self.remplir()
+
     def _ouvrir_style(self) -> None:
         avant = replace(self.r)
         dialogue = Style(self.r, None)
@@ -1459,6 +1535,92 @@ class Barre(QWidget):
             if chemin.is_file() and chemin.suffix.lower() in core.EXTENSIONS:
                 core.ajouter(chemin, cat_cible)
         self.remplir()
+
+
+class DialogueOrganiser(QDialog):
+    """Fenetre d'organisation multi-categories : glisser-deposer entre listes, trier, supprimer."""
+
+    def __init__(self, accent: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Arcadia — Organiser la barre")
+        self.resize(760, 480)
+        self.setStyleSheet(STYLE_MENUS + f"""
+            QListWidget {{ background: #141b26; color: #dfe7ef; border: 1px solid #2a3644; border-radius: 8px; padding: 4px; }}
+            QListWidget::item {{ padding: 4px 6px; border-radius: 5px; }}
+            QListWidget::item:selected {{ background: {accent}; color: #0b1016; font-weight: 600; }}
+        """)
+        racine = QVBoxLayout(self)
+        aide = QLabel("Glissez les icônes d'une catégorie à l'autre, ou sélectionnez et utilisez les boutons ci-dessous.")
+        aide.setStyleSheet("color: #9fb0c2; font-size: 9pt;")
+        racine.addWidget(aide)
+
+        cols = QHBoxLayout()
+        cols.setSpacing(10)
+        self.listes: dict[str, QListWidget] = {}
+        for cat in core.categories():
+            col = QVBoxLayout()
+            lbl = QLabel(cat)
+            lbl.setStyleSheet(f"color: {accent}; font-weight: 700; font-size: 10pt;")
+            col.addWidget(lbl)
+            lw = QListWidget()
+            lw.setDragDropMode(QListWidget.DragDropMode.DragDrop)
+            lw.setDefaultDropAction(Qt.DropAction.MoveAction)
+            lw.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+            lw.setIconSize(QSize(22, 22))
+            for chemin in core.elements(cat):
+                item = QListWidgetItem(icone_de(chemin), core.nom(chemin))
+                item.setData(Qt.ItemDataRole.UserRole, str(chemin))
+                lw.addItem(item)
+            self.listes[cat] = lw
+            col.addWidget(lw, 1)
+            cols.addLayout(col, 1)
+        racine.addLayout(cols, 1)
+
+        actions = QHBoxLayout()
+        for cat in core.categories():
+            b = QPushButton(f"→ {cat}")
+            b.clicked.connect(lambda _=False, c=cat: self._deplacer_selection(c))
+            actions.addWidget(b)
+        actions.addStretch(1)
+        b_corb = QPushButton("Mettre à la corbeille")
+        b_corb.setStyleSheet("color: #fca5a5; border-color: rgba(248, 113, 113, 80);")
+        b_corb.clicked.connect(self._supprimer_selection)
+        actions.addWidget(b_corb)
+        b_ok = QPushButton("Appliquer et fermer")
+        b_ok.clicked.connect(self._appliquer)
+        actions.addWidget(b_ok)
+        racine.addLayout(actions)
+
+    def _deplacer_selection(self, cible: str) -> None:
+        dest = self.listes[cible]
+        for cat, lw in self.listes.items():
+            if cat == cible:
+                continue
+            for item in lw.selectedItems():
+                lw.takeItem(lw.row(item))
+                dest.addItem(item)
+
+    def _supprimer_selection(self) -> None:
+        for lw in self.listes.values():
+            for item in lw.selectedItems():
+                p = Path(item.data(Qt.ItemDataRole.UserRole))
+                if p.exists():
+                    try:
+                        core.mettre_a_la_corbeille(p)
+                    except OSError:
+                        pass
+                lw.takeItem(lw.row(item))
+
+    def _appliquer(self) -> None:
+        for cat, lw in self.listes.items():
+            noms: list[str] = []
+            for i in range(lw.count()):
+                p = Path(lw.item(i).data(Qt.ItemDataRole.UserRole))
+                if p.exists() and p.parent.name != cat:
+                    p = core.changer_categorie(p, cat)
+                noms.append(p.name)
+            core.ecrire_ordre(cat, noms)
+        self.accept()
 
 
 class Style(QDialog):
@@ -1623,8 +1785,5 @@ def principal() -> int:
             if bytes(client.readAll()) == b"ouvrir":
                 barre.ouvrir_maintenant()
     serveur.newConnection.connect(message)
-    if ouvrir:
-        barre.ouvrir_maintenant()
-    elif not barre.repliee:  # retractable : reste cachee au lancement (show() l'affichait a tort)
-        barre.show()
+    barre.ouvrir_maintenant()
     return app.exec()

@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERSION = "2.1.2"
+VERSION = "2.1.3"
 URL_MAJ_DEFAUT = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
 _EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 _DEV_DIR = Path(r"C:\Logiciels IA\Arcadia")
@@ -38,7 +38,7 @@ LANCEURS_JEU = {"1.start game.exe", "sacrifice", "steam", "epic games launcher",
 APPLICATIONS_IA = {
     "antigravity", "antigravity ide", "assetsort", "aurorastudio", "celestis forge", "cleantidy",
     "comfy desktop", "cursor", "deepl", "folia", "forge royale", "kodia", "la plume",
-    "mfg super motion", "murmur", "murmure", "neatpc", "octarose", "ordalis", "paisa",
+    "mediahub", "mfg super motion", "murmur", "murmure", "neatpc", "octarose", "ordalis", "paisa",
     "lancer_paisa.bat", "pinokio", "smart exe builder", "void", "zcode", "rewinback",
     "angelus nova live", "sprite force royal",
 }
@@ -200,6 +200,68 @@ def remettre_sur_bureau(chemin: Path) -> Path:
     return cible
 
 
+def mettre_a_la_corbeille(chemin: Path) -> None:
+    """Envoie un fichier/raccourci dans la Corbeille Windows (recuperable)."""
+    import ctypes.wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", ctypes.wintypes.HWND),
+            ("wFunc", ctypes.c_uint),
+            ("pFrom", ctypes.c_wchar_p),
+            ("pTo", ctypes.c_wchar_p),
+            ("fFlags", ctypes.c_uint16),
+            ("fAnyOperationsAborted", ctypes.wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", ctypes.c_wchar_p),
+        ]
+
+    op = SHFILEOPSTRUCTW()
+    op.wFunc = 3  # FO_DELETE
+    op.pFrom = str(chemin) + "\0\0"
+    op.fFlags = 0x0040 | 0x0010 | 0x0004  # FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+    res = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if res != 0 or op.fAnyOperationsAborted:
+        raise OSError(f"Impossible d'envoyer à la corbeille (code {res}).")
+
+
+def _cle_doublon(chemin: Path) -> str:
+    n = chemin.stem.lower().strip()
+    for suf in (" - copie", " (2)", " (3)", " (4)"):
+        if n.endswith(suf):
+            n = n[: -len(suf)].strip()
+    if n == "murmure":
+        n = "murmur"
+    return n
+
+
+def nettoyer_et_reclasser() -> str:
+    """Deplace les doublons vers _doublons/ sans ecraser vos classements manuels."""
+    doublons_dir = RACCOURCIS / "_doublons"
+    doublons_dir.mkdir(parents=True, exist_ok=True)
+    doublons = 0
+
+    vus: dict[str, Path] = {}
+    for cat in categories():
+        for f in sorted(dossier(cat).iterdir(), key=lambda p: p.name.lower()):
+            if not f.is_file() or f.suffix.lower() not in EXTENSIONS:
+                continue
+            stem_low = f.stem.lower()
+            if stem_low.endswith((" - copie", " (2)", " (3)")) or f.name.lower() in (
+                "installer_rpgmaker_tools.bat", "ouvrir eden (secours).vbs"
+            ):
+                shutil.move(str(f), _libre(doublons_dir / f.name))
+                doublons += 1
+                continue
+            cle = _cle_doublon(f)
+            if cle in vus:
+                shutil.move(str(f), _libre(doublons_dir / f.name))
+                doublons += 1
+            else:
+                vus[cle] = f
+    return f"{doublons} doublon(s) retiré(s)."
+
+
 def lancer(chemin: Path) -> None:
     os.startfile(str(chemin))  # comme un double-clic
 
@@ -272,7 +334,11 @@ def _tuple_version(v: str) -> tuple[int, ...]:
 def verifier_mise_a_jour(url: str = "") -> tuple[bool, str, str, bool]:
     """Verifie GitHub Releases/JSON. Retourne (dispo, version, url_dl, est_installateur)."""
     source = url.strip() or URL_MAJ_DEFAUT
-    req = urllib.request.Request(source, headers={"User-Agent": f"Arcadia/{VERSION}"})
+    if source.startswith("https://github.com/"):
+        parts = [p for p in source[len("https://github.com/"):].split("/") if p]
+        if len(parts) >= 2:
+            source = f"https://api.github.com/repos/{parts[0]}/{parts[1]}/releases/latest"
+    req = urllib.request.Request(source, headers={"User-Agent": f"Arcadia/{VERSION}", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=5) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     dist = str(data.get("version") or data.get("tag_name") or "").strip()
@@ -304,7 +370,7 @@ def verifier_mise_a_jour(url: str = "") -> tuple[bool, str, str, bool]:
 
 
 def telecharger_et_lancer_maj(url_dl: str, est_installateur: bool) -> None:
-    """Telecharge l'installateur ou l'exe dans %TEMP% et lance la mise a jour."""
+    """Telecharge l'installateur ou l'exe dans %TEMP% et lance la mise a jour apres fermeture."""
     import tempfile
     if not url_dl.lower().endswith(".exe"):
         webbrowser.open(url_dl)
@@ -314,8 +380,9 @@ def telecharger_et_lancer_maj(url_dl: str, est_installateur: bool) -> None:
     with urllib.request.urlopen(req, timeout=60) as resp, cible.open("wb") as out:
         shutil.copyfileobj(resp, out)
     if est_installateur:
-        subprocess.Popen([str(cible), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # Laisse Arcadia se fermer proprement avant de lancer l'installateur (evite conflit/ecran noir).
+        cmd = f'timeout /t 2 /nobreak >nul & start "" "{cible}" /SILENT /NORESTART'
+        subprocess.Popen(["cmd", "/c", cmd], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     else:
         exe_actuel = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else (ICI / "Arcadia.exe")
         cmd = f'timeout /t 2 /nobreak >nul & move /y "{cible}" "{exe_actuel}" & start "" "{exe_actuel}" --ouvrir'
