@@ -21,7 +21,8 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
+URL_MAJ_DEFAUT = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
 _EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 _DEV_DIR = Path(r"C:\Logiciels IA\Arcadia")
 ICI = _EXE_DIR if (_EXE_DIR / "raccourcis").is_dir() else (_DEV_DIR if (_DEV_DIR / "raccourcis").is_dir() else _EXE_DIR)
@@ -70,7 +71,7 @@ class Reglages:
     afficher_noms: bool = True        # affiche le nom court sous chaque icone
     ecran: str = ""                   # nom de l'ecran cible ("" = principal)
     raccourci_clavier: bool = True    # Alt+Espace pour ouvrir/fermer
-    url_maj: str = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
+    url_maj: str = URL_MAJ_DEFAUT
 
     @classmethod
     def lire(cls) -> "Reglages":
@@ -268,19 +269,57 @@ def _tuple_version(v: str) -> tuple[int, ...]:
     return tuple(nums) or (0,)
 
 
-def verifier_mise_a_jour(url: str) -> tuple[bool, str, str]:
-    """Verifie une source JSON/GitHub Releases. Retourne (dispo, version_distante, lien)."""
-    source = url.strip()
-    if not source:
-        return False, VERSION, ""
+def verifier_mise_a_jour(url: str = "") -> tuple[bool, str, str, bool]:
+    """Verifie GitHub Releases/JSON. Retourne (dispo, version, url_dl, est_installateur)."""
+    source = url.strip() or URL_MAJ_DEFAUT
     req = urllib.request.Request(source, headers={"User-Agent": f"Arcadia/{VERSION}"})
-    with urllib.request.urlopen(req, timeout=4) as resp:
+    with urllib.request.urlopen(req, timeout=5) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     dist = str(data.get("version") or data.get("tag_name") or "").strip()
     lien = str(data.get("url") or data.get("html_url") or source).strip()
+    est_inst = False
+    assets = data.get("assets")
+    if isinstance(assets, list):
+        setup_url = ""
+        exe_url = ""
+        for a in assets:
+            if not isinstance(a, dict):
+                continue
+            nom_a = str(a.get("name") or "").lower()
+            dl = str(a.get("browser_download_url") or "")
+            if not dl:
+                continue
+            if "setup" in nom_a and nom_a.endswith(".exe"):
+                setup_url = dl
+            elif nom_a == "arcadia.exe":
+                exe_url = dl
+        if setup_url:
+            lien = setup_url
+            est_inst = True
+        elif exe_url:
+            lien = exe_url
     if not dist:
-        return False, VERSION, lien
-    return _tuple_version(dist) > _tuple_version(VERSION), dist, lien
+        return False, VERSION, lien, est_inst
+    return _tuple_version(dist) > _tuple_version(VERSION), dist, lien, est_inst
+
+
+def telecharger_et_lancer_maj(url_dl: str, est_installateur: bool) -> None:
+    """Telecharge l'installateur ou l'exe dans %TEMP% et lance la mise a jour."""
+    import tempfile
+    if not url_dl.lower().endswith(".exe"):
+        webbrowser.open(url_dl)
+        return
+    cible = Path(tempfile.gettempdir()) / ("Arcadia_Setup_Update.exe" if est_installateur else "Arcadia_Update.exe")
+    req = urllib.request.Request(url_dl, headers={"User-Agent": f"Arcadia/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=60) as resp, cible.open("wb") as out:
+        shutil.copyfileobj(resp, out)
+    if est_installateur:
+        subprocess.Popen([str(cible), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        exe_actuel = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else (ICI / "Arcadia.exe")
+        cmd = f'timeout /t 2 /nobreak >nul & move /y "{cible}" "{exe_actuel}" & start "" "{exe_actuel}" --ouvrir'
+        subprocess.Popen(["cmd", "/c", cmd], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def exporter_config(destination: Path) -> None:

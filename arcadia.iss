@@ -1,7 +1,7 @@
 [Setup]
 AppId={{8E9D5C31-3D7B-4B7A-9F2C-5E7D2B1A4C90}
 AppName=Arcadia
-AppVersion=2.1.1
+AppVersion=2.1.2
 AppPublisher=Angelus
 DefaultDirName={localappdata}\Programs\Arcadia
 DisableDirPage=no
@@ -9,7 +9,7 @@ AlwaysShowDirOnReadyPage=yes
 DefaultGroupName=Arcadia
 PrivilegesRequired=lowest
 OutputDir=c:\Logiciels IA\Arcadia
-OutputBaseFilename=Arcadia_Setup_2.1.1
+OutputBaseFilename=Arcadia_Setup_2.1.2
 SetupIconFile=c:\Logiciels IA\Arcadia\barre.ico
 UninstallDisplayIcon={app}\Arcadia.exe
 Compression=lzma2
@@ -35,4 +35,4 @@ Name: "{autodesktop}\Arcadia"; Filename: "{app}\Arcadia.exe"; Parameters: "--ouv
 Name: "{userstartup}\Arcadia"; Filename: "{app}\Arcadia.exe"; IconFilename: "{app}\barre.ico"
 
 [Run]
-Filename: "{app}\Arcadia.exe"; Parameters: "--ouvrir"; Description: "Lancer Arcadia"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Arcadia.exe"; Parameters: "--ouvrir"; Description: "Lancer Arcadia"; Flags: nowait postinstall

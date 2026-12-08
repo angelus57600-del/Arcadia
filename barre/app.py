@@ -407,7 +407,7 @@ class BoutonFirefox(QPushButton):
 class VerificateurMaj(QThread):
     """Verifie la disponibilite d'une mise a jour en arriere-plan."""
 
-    resultat = Signal(bool, str, str, str)  # dispo, version, lien, erreur
+    resultat = Signal(bool, str, str, bool, str)  # dispo, version, lien, est_inst, erreur
 
     def __init__(self, url: str) -> None:
         super().__init__()
@@ -415,10 +415,28 @@ class VerificateurMaj(QThread):
 
     def run(self) -> None:
         try:
-            dispo, ver, lien = core.verifier_mise_a_jour(self.url)
-            self.resultat.emit(dispo, ver, lien, "")
+            dispo, ver, lien, est_inst = core.verifier_mise_a_jour(self.url)
+            self.resultat.emit(dispo, ver, lien, est_inst, "")
         except Exception as exc:
-            self.resultat.emit(False, core.VERSION, "", str(exc))
+            self.resultat.emit(False, core.VERSION, "", False, str(exc))
+
+
+class TelechargeurMaj(QThread):
+    """Telecharge et lance l'installateur de mise a jour sans bloquer l'interface."""
+
+    termine = Signal(str)
+
+    def __init__(self, lien: str, est_inst: bool) -> None:
+        super().__init__()
+        self.lien = lien
+        self.est_inst = est_inst
+
+    def run(self) -> None:
+        try:
+            core.telecharger_et_lancer_maj(self.lien, self.est_inst)
+            self.termine.emit("")
+        except Exception as exc:
+            self.termine.emit(str(exc))
 
 
 class FiltreRaccourciGlobal(QAbstractNativeEventFilter):
@@ -629,7 +647,9 @@ class Barre(QWidget):
         self.marge_ombre = 10
         self._maj_lien = ""
         self._maj_version = ""
+        self._maj_est_inst = False
         self._verif_thread: VerificateurMaj | None = None
+        self._dl_thread: TelechargeurMaj | None = None
         self._construire()
         self.surveillant = QFileSystemWatcher([str(core.dossier(c)) for c in core.categories()], self)
         self.surveillant.directoryChanged.connect(lambda _d: QTimer.singleShot(200, self.remplir))
@@ -640,8 +660,7 @@ class Barre(QWidget):
         QApplication.instance().installNativeEventFilter(self.filtre_hotkey)
         self.filtre_hotkey.activer(self.r.raccourci_clavier)
         self.appliquer()
-        if self.r.url_maj:
-            QTimer.singleShot(1500, lambda: self._verifier_maj(silencieux=True))
+        QTimer.singleShot(1500, lambda: self._verifier_maj(silencieux=True))
 
     # ------------------------------------------------------------ construction
     def _construire(self) -> None:
@@ -1307,15 +1326,12 @@ class Barre(QWidget):
                 self._verifier_maj(silencieux=False)
 
     def _verifier_maj(self, silencieux: bool = False) -> None:
-        if not self.r.url_maj:
-            if not silencieux:
-                self._configurer_url_maj()
-            return
-        self._verif_thread = VerificateurMaj(self.r.url_maj)
-        self._verif_thread.resultat.connect(lambda d, v, l, err: self._sur_resultat_maj(d, v, l, err, silencieux))
+        url = self.r.url_maj.strip() or core.URL_MAJ_DEFAUT
+        self._verif_thread = VerificateurMaj(url)
+        self._verif_thread.resultat.connect(lambda d, v, l, inst, err: self._sur_resultat_maj(d, v, l, inst, err, silencieux))
         self._verif_thread.start()
 
-    def _sur_resultat_maj(self, dispo: bool, version: str, lien: str, erreur: str, silencieux: bool) -> None:
+    def _sur_resultat_maj(self, dispo: bool, version: str, lien: str, est_inst: bool, erreur: str, silencieux: bool) -> None:
         parent = self._parent_dialogue()
         if erreur:
             if not silencieux:
@@ -1324,20 +1340,35 @@ class Barre(QWidget):
         if dispo:
             self._maj_version = version
             self._maj_lien = lien
+            self._maj_est_inst = est_inst
             self.btn_maj.setText(f"MAJ {version}")
-            self.btn_maj.setToolTip(f"Nouvelle version {version} disponible — cliquer pour ouvrir")
+            self.btn_maj.setToolTip(f"Nouvelle version {version} disponible — cliquer pour installer")
             self.btn_maj.show()
             self._placer()
             if not silencieux:
-                if QMessageBox.question(parent, "Arcadia — Mise à jour", f"La version {version} est disponible. Ouvrir la page de mise à jour ?") == QMessageBox.StandardButton.Yes:
+                if QMessageBox.question(parent, "Arcadia — Mise à jour",
+                                        f"La version {version} est disponible. Télécharger et installer maintenant ?") == QMessageBox.StandardButton.Yes:
                     self._ouvrir_maj()
         elif not silencieux:
             QMessageBox.information(parent, "Arcadia — Mise à jour", f"Arcadia v{core.VERSION} est à jour.")
 
     def _ouvrir_maj(self) -> None:
-        if self._maj_lien:
-            import webbrowser
-            webbrowser.open(self._maj_lien)
+        if not self._maj_lien:
+            self._verifier_maj(silencieux=False)
+            return
+        self.btn_maj.setEnabled(False)
+        self.btn_maj.setText("Téléchargement…")
+        self._dl_thread = TelechargeurMaj(self._maj_lien, self._maj_est_inst)
+        self._dl_thread.termine.connect(self._sur_fin_maj)
+        self._dl_thread.start()
+
+    def _sur_fin_maj(self, erreur: str) -> None:
+        self.btn_maj.setEnabled(True)
+        self.btn_maj.setText(f"MAJ {self._maj_version}")
+        if erreur:
+            QMessageBox.warning(self._parent_dialogue(), "Arcadia — Mise à jour", f"Téléchargement impossible :\n{erreur}")
+            return
+        QApplication.quit()
 
     def _exporter_config(self) -> None:
         parent = self._parent_dialogue()
