@@ -1,0 +1,356 @@
+"""Arcadia — coeur sans interface.
+
+Les icones de la barre sont de vrais raccourcis Windows ranges dans
+``raccourcis/<Categorie>/`` : la barre ne fait que les lire et les lancer.
+Rien n'est supprime : retirer une icone la remet sur le bureau.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+import zipfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+VERSION = "2.1.0"
+ICI = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+RACCOURCIS = ICI / "raccourcis"
+REGLAGES = ICI / "reglages.json"
+CATEGORIES = ("Applications", "Applications IA", "Jeux")
+EXTENSIONS = {".lnk", ".url", ".bat", ".cmd", ".vbs", ".exe", ".ps1"}
+
+# Lanceurs et outils de jeu : avec les jeux, meme s'ils ne sont pas des liens Steam/Epic.
+LANCEURS_JEU = {"1.start game.exe", "sacrifice", "steam", "epic games launcher", "romstation", "nexus emu hub",
+                "eden - switch", "ouvrir eden (secours)", "retroarch - reglage manette", "wand (wemod)"}
+# Logiciels et outils IA : ranges dans « Applications IA ».
+APPLICATIONS_IA = {
+    "antigravity", "antigravity ide", "assetsort", "aurorastudio", "celestis forge", "cleantidy",
+    "comfy desktop", "cursor", "deepl", "folia", "forge royale", "kodia", "la plume",
+    "mfg super motion", "murmur", "murmure", "neatpc", "octarose", "ordalis", "paisa",
+    "lancer_paisa.bat", "pinokio", "smart exe builder", "void", "zcode", "rewinback",
+    "angelus nova live", "sprite force royal",
+}
+# Outils de creation installes via Steam : avec les applications.
+OUTILS_STEAM = {"rpg maker mv", "rpg maker vx ace", "rpg maker xp", "smile game builder", "rpg in a box demo",
+                "scrap mechanic mod tool", "assetto corsa dedicated server"}
+
+
+@dataclass
+class Reglages:
+    bord: str = "haut"            # haut | bas | gauche | droite
+    taille: int = 40              # cote des icones (px)
+    masquage: bool = True         # retractable : cachee, sort apres `delai` s de souris immobile au bord
+    delai: float = 2.5            # secondes d'immobilite avant apparition
+    longueur: int = 0             # % du bord de l'ecran (0 = auto, selon le nombre d'icones)
+    epaisseur: int = 0            # px ajoutes a l'epaisseur automatique (0 = auto)
+    delai_sortie: float = 1.5     # secondes hors de la barre (marge 40 px) avant qu'elle rentre
+    categorie: str = "Applications"
+    # Style (menu « Style… ») : tout est reglable, apercu en direct.
+    opacite: int = 88             # % d'opacite du fond
+    arrondi: int = 16             # rayon des angles (0 = carres)
+    fond: str = "#151b23"
+    accent: str = "#2ee6c8"
+    bordure: str = "#2a3644"
+    effet_survol: str = "zoom_halo"   # aucun | zoom | halo | zoom_halo
+    ombre: bool = True
+    verre: bool = True            # degrade clair en haut, effet verre
+    bordure_lumineuse: bool = False
+    affichage_en_ligne: bool = False  # False = onglets cliquables (sobre)
+    afficher_noms: bool = True        # affiche le nom court sous chaque icone
+    ecran: str = ""                   # nom de l'ecran cible ("" = principal)
+    raccourci_clavier: bool = True    # Alt+Espace pour ouvrir/fermer
+    url_maj: str = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
+
+    @classmethod
+    def lire(cls) -> "Reglages":
+        try:
+            data = json.loads(REGLAGES.read_text(encoding="utf-8"))
+            return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        except (OSError, ValueError, TypeError):
+            return cls()
+
+    def ecrire(self) -> None:
+        REGLAGES.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def dossier(categorie: str) -> Path:
+    d = RACCOURCIS / categorie
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def categories() -> list[str]:
+    """Categories connues : Applications, Jeux, puis les autres dossiers valides."""
+    for base in CATEGORIES:
+        dossier(base)
+    autres = sorted(
+        d.name for d in RACCOURCIS.iterdir()
+        if d.is_dir() and d.name not in CATEGORIES and not d.name.startswith(("_", "."))
+    )
+    return [*CATEGORIES, *autres]
+
+
+def creer_categorie(nom_cat: str) -> Path:
+    propre = "".join(c for c in nom_cat.strip() if c not in r'\/:*?"<>|')
+    if not propre:
+        raise ValueError("Nom de catégorie invalide.")
+    return dossier(propre)
+
+
+ORDRE = ICI / "ordre.json"
+
+
+def lire_ordre() -> dict[str, list[str]]:
+    try:
+        data = json.loads(ORDRE.read_text(encoding="utf-8"))
+        return {k: [str(x) for x in v] for k, v in data.items() if isinstance(v, list)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def ecrire_ordre(categorie: str, noms: list[str]) -> None:
+    """Ordre choisi par glisser-deposer, garde d'un onglet a l'autre et d'un lancement a l'autre."""
+    ordre = lire_ordre()
+    ordre[categorie] = noms
+    ORDRE.write_text(json.dumps(ordre, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def elements(categorie: str) -> list[Path]:
+    """Icones dans l'ordre memorise ; les nouvelles a la fin (ordre alphabetique)."""
+    fichiers = sorted((f for f in dossier(categorie).iterdir() if f.suffix.lower() in EXTENSIONS),
+                      key=lambda f: f.stem.lower())
+    rang = {nom: i for i, nom in enumerate(lire_ordre().get(categorie, []))}
+    return sorted(fichiers, key=lambda f: rang.get(f.name, len(rang)))
+
+
+def nom(chemin: Path) -> str:
+    return chemin.stem if chemin.suffix.lower() in (".lnk", ".url") else chemin.name
+
+
+def classer(chemin: Path) -> str:
+    """Jeux : Steam/Epic et lanceurs ; Applications IA : logiciels IA ; reste : Applications."""
+    n = nom(chemin).lower()
+    if n in LANCEURS_JEU or chemin.stem.lower() in LANCEURS_JEU:
+        return "Jeux"
+    if n in APPLICATIONS_IA or chemin.stem.lower() in APPLICATIONS_IA:
+        return "Applications IA"
+    if n in OUTILS_STEAM or n.startswith("rpgツクール"):
+        return "Applications"
+    if chemin.suffix.lower() == ".url":
+        try:
+            texte = chemin.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            texte = ""
+        if "steam://rungameid/" in texte or "com.epicgames.launcher://" in texte:
+            return "Jeux"
+    return "Applications"
+
+
+def _libre(cible: Path) -> Path:
+    """Ne remplace jamais un fichier existant : « nom (2).lnk »..."""
+    n = 2
+    base = cible
+    while cible.exists():
+        cible = base.with_name(f"{base.stem} ({n}){base.suffix}")
+        n += 1
+    return cible
+
+
+def ajouter(source: Path, categorie: str | None = None, deplacer: bool = True) -> Path:
+    """Range un raccourci/fichier dans la barre. Un .exe recoit un raccourci (.lnk), l'exe ne bouge pas."""
+    source = Path(source)
+    categorie = categorie or classer(source)
+    if source.suffix.lower() == ".exe":
+        cible = _libre(dossier(categorie) / f"{source.stem}.lnk")
+        creer_raccourci(source, cible)
+        return cible
+    cible = _libre(dossier(categorie) / source.name)
+    if deplacer:
+        shutil.move(str(source), cible)
+    else:
+        shutil.copy2(source, cible)
+    return cible
+
+
+def changer_categorie(chemin: Path, categorie: str) -> Path:
+    cible = _libre(dossier(categorie) / chemin.name)
+    shutil.move(str(chemin), cible)
+    return cible
+
+
+def bureau() -> Path:
+    return Path(os.path.expandvars(r"%USERPROFILE%\Desktop"))
+
+
+def remettre_sur_bureau(chemin: Path) -> Path:
+    cible = _libre(bureau() / chemin.name)
+    shutil.move(str(chemin), cible)
+    return cible
+
+
+def lancer(chemin: Path) -> None:
+    os.startfile(str(chemin))  # comme un double-clic
+
+
+def lancer_admin(chemin: Path) -> None:
+    """Lance un raccourci ou programme avec elevation UAC."""
+    ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(chemin), None, str(chemin.parent), 1)
+    if ret <= 32:
+        raise OSError(f"Échec du lancement administrateur (code {ret}).")
+
+
+def renommer(chemin: Path, nouveau_nom: str) -> Path:
+    propre = "".join(c for c in nouveau_nom.strip() if c not in r'\/:*?"<>|')
+    if not propre:
+        raise ValueError("Nom invalide.")
+    cible = _libre(chemin.with_name(f"{propre}{chemin.suffix}"))
+    chemin.rename(cible)
+    return cible
+
+
+def trouver_firefox() -> Path | None:
+    """Localise firefox.exe sous Windows (chemins standards puis registre)."""
+    candidats = [
+        Path(os.path.expandvars(r"%ProgramFiles%\Mozilla Firefox\firefox.exe")),
+        Path(os.path.expandvars(r"%ProgramFiles(x86)%\Mozilla Firefox\firefox.exe")),
+        Path(os.path.expandvars(r"%LOCALAPPDATA%\Mozilla Firefox\firefox.exe")),
+    ]
+    for p in candidats:
+        if p.is_file():
+            return p
+    try:
+        import winreg
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\firefox.exe") as k:
+                    val, _ = winreg.QueryValueEx(k, "")
+                    if val and Path(val).is_file():
+                        return Path(val)
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    return None
+
+
+def rechercher_google_firefox(requete: str) -> bool:
+    """Ouvre une recherche Google dans un nouvel onglet Firefox (repli navigateur par defaut)."""
+    q = requete.strip()
+    if not q:
+        return False
+    url = f"https://www.google.com/search?q={urllib.parse.quote_plus(q)}"
+    ff = trouver_firefox()
+    if ff is not None:
+        subprocess.Popen([str(ff), "-new-tab", url],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+    webbrowser.open(url)
+    return False
+
+
+def _tuple_version(v: str) -> tuple[int, ...]:
+    nums = []
+    for part in v.strip().lstrip("vV").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if digits:
+            nums.append(int(digits))
+    return tuple(nums) or (0,)
+
+
+def verifier_mise_a_jour(url: str) -> tuple[bool, str, str]:
+    """Verifie une source JSON/GitHub Releases. Retourne (dispo, version_distante, lien)."""
+    source = url.strip()
+    if not source:
+        return False, VERSION, ""
+    req = urllib.request.Request(source, headers={"User-Agent": f"Arcadia/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=4) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    dist = str(data.get("version") or data.get("tag_name") or "").strip()
+    lien = str(data.get("url") or data.get("html_url") or source).strip()
+    if not dist:
+        return False, VERSION, lien
+    return _tuple_version(dist) > _tuple_version(VERSION), dist, lien
+
+
+def exporter_config(destination: Path) -> None:
+    """Sauvegarde reglages.json et ordre.json dans une archive zip."""
+    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for f in (REGLAGES, ORDRE):
+            if f.is_file():
+                zf.write(f, arcname=f.name)
+
+
+def importer_config(source: Path) -> None:
+    """Restaure reglages.json et ordre.json depuis une archive zip."""
+    with zipfile.ZipFile(source, "r") as zf:
+        for name in ("reglages.json", "ordre.json"):
+            if name in zf.namelist():
+                (ICI / name).write_bytes(zf.read(name))
+
+
+def ouvrir_emplacement(chemin: Path) -> None:
+    subprocess.Popen(["explorer", "/select,", str(chemin)])
+
+
+_INDEX_LNK: dict[str, tuple[str, str]] = {}
+
+
+def indexer_raccourcis() -> dict[str, tuple[str, str]]:
+    """Lit TargetPath et IconLocation de tous les .lnk en un seul appel."""
+    script = (
+        '$sh=New-Object -ComObject WScript.Shell;'
+        f'Get-ChildItem -Path "{RACCOURCIS}" -Recurse -Filter *.lnk | ForEach-Object {{'
+        '$s=$sh.CreateShortcut($_.FullName);'
+        'Write-Output ($_.FullName+"`t"+$s.TargetPath+"`t"+$s.IconLocation)'
+        '}'
+    )
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", script],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    index: dict[str, tuple[str, str]] = {}
+    for ligne in res.stdout.splitlines():
+        parts = ligne.split("\t")
+        if len(parts) >= 3:
+            ic = parts[2].split(",")[0].strip()
+            index[parts[0].lower()] = (parts[1].strip(), ic)
+    _INDEX_LNK.clear()
+    _INDEX_LNK.update(index)
+    return _INDEX_LNK
+
+
+def infos_raccourci(chemin: Path) -> tuple[str, str]:
+    if not _INDEX_LNK:
+        indexer_raccourcis()
+    return _INDEX_LNK.get(str(chemin).lower(), ("", ""))
+
+
+def creer_raccourci(cible: Path, lien: Path) -> None:
+    """Raccourci Windows (.lnk) via WScript.Shell, sans dependance Python."""
+    script = (f'$s=(New-Object -ComObject WScript.Shell).CreateShortcut("{lien}");'
+              f'$s.TargetPath="{cible}";$s.WorkingDirectory="{Path(cible).parent}";$s.Save()')
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def demarrage_windows() -> Path:
+    return Path(os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup")) / "Arcadia.lnk"
+
+
+def lancer_avec_windows(actif: bool) -> None:
+    lien = demarrage_windows()
+    if actif:
+        cible = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else (ICI / "Arcadia.bat")
+        creer_raccourci(cible, lien)
+    elif lien.exists():
+        lien.unlink()
