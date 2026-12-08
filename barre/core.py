@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 _EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 _DEV_DIR = Path(r"C:\Logiciels IA\Arcadia")
 ICI = _EXE_DIR if (_EXE_DIR / "raccourcis").is_dir() else (_DEV_DIR if (_DEV_DIR / "raccourcis").is_dir() else _EXE_DIR)

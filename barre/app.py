@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+import math
 import sys
 import time
 from dataclasses import replace
@@ -21,7 +22,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QAction, QColor, QCursor, QDrag, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFileIconProvider, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
+    QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -799,9 +800,9 @@ class Barre(QWidget):
         horiz = self.r.bord in HORIZONTAL
         sens_h, sens_v = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
         self.tout.setDirection(sens_h if horiz else sens_v)
-        self.tetes.setDirection(sens_v if horiz else sens_h)
+        self.tetes.setDirection(sens_v)
         self.rangee.setDirection(sens_h if horiz else sens_v)
-        self.layout_ligne.setDirection(sens_h if horiz else sens_v)
+        self.layout_outils.setDirection(sens_h)
         m = self.marge_ombre + 6
         self.tout.setContentsMargins(m, m, m, m)
 
@@ -809,12 +810,12 @@ class Barre(QWidget):
         self.conteneur_ligne.setVisible(en_ligne)
         self.zone.setVisible(not en_ligne)
         for cat, bouton in self.onglets.items():
-            bouton.setText(cat if horiz else cat[:5])
+            bouton.setText(cat)
             bouton.setVisible(not en_ligne)
         self.recherche.setVisible(True)
         self.btn_firefox.setVisible(True)
         self.loupe.setVisible(False)
-        self.recherche.setFixedWidth(155 if horiz else 110)
+        self.recherche.setFixedWidth(155 if horiz else 108)
 
         self.zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded if horiz else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.zone.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if horiz else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -924,13 +925,35 @@ class Barre(QWidget):
                 self.layout_ligne.addWidget(groupe, poids)
         else:
             liste = self._liste()
-            for chemin in liste:
-                icone = Icone(chemin, self.r)
-                icone.setProperty("categorie", self.r.categorie)
-                icone.lancee.connect(self._lancer)
-                icone.menu.connect(self._menu_icone)
-                self.rangee.addWidget(icone)
-                total_icones += 1
+            if horiz:
+                for chemin in liste:
+                    icone = Icone(chemin, self.r)
+                    icone.setProperty("categorie", self.r.categorie)
+                    icone.lancee.connect(self._lancer)
+                    icone.menu.connect(self._menu_icone)
+                    self.rangee.addWidget(icone)
+                    total_icones += 1
+            else:
+                grille_w = QWidget()
+                grille_w.setStyleSheet("background: transparent;")
+                grille = QGridLayout(grille_w)
+                grille.setContentsMargins(0, 2, 0, 2)
+                grille.setHorizontalSpacing(6)
+                grille.setVerticalSpacing(6)
+                w_ic = max(int(self.r.taille * 1.45), 52) if self.r.afficher_noms else int(self.r.taille * 1.45)
+                bords = 2 * (self.marge_ombre + 6)
+                largeur_dispo = max(w_ic * 3 + 24, self.bloc_outils.sizeHint().width() + 8)
+                cols = max(2, largeur_dispo // (w_ic + 6))
+                for idx, chemin in enumerate(liste):
+                    icone = Icone(chemin, self.r)
+                    icone.setProperty("categorie", self.r.categorie)
+                    icone.lancee.connect(self._lancer)
+                    icone.menu.connect(self._menu_icone)
+                    grille.addWidget(icone, idx // cols, idx % cols, Qt.AlignmentFlag.AlignCenter)
+                    total_icones += 1
+                for c in range(cols):
+                    grille.setColumnStretch(c, 1)
+                self.rangee.addWidget(grille_w)
             if not liste:
                 vide = QLabel("Glisse ici des raccourcis")
                 vide.setStyleSheet("color: #7f93a8;")
@@ -967,13 +990,17 @@ class Barre(QWidget):
         n = max(1, total_icones)
         nb_cats = len(core.categories()) if self.r.affichage_en_ligne else 1
         pas = (w_icone if horiz else h_icone) + 4
-        rangee = n * pas + max(0, nb_cats - 1) * 16
         if horiz:
+            rangee = n * pas + max(0, nb_cats - 1) * 16
             longueur_voulue = self.logo_btn.width() + onglets.width() + rangee + outils_sz.width() + self.tout.spacing() * 3 + bords + 16
             cote = max(cote, onglets.height() + bords, outils_sz.height() + bords)
         else:
+            largeur_dispo = max(w_icone * 3 + 24, outils_sz.width() + 8)
+            cols = max(2, largeur_dispo // (w_icone + 6))
+            lignes = math.ceil(n / cols) if not self.r.affichage_en_ligne else n
+            rangee = lignes * (h_icone + 6) + max(0, nb_cats - 1) * 16
+            cote = max(cote, largeur_dispo + bords, onglets.width() + bords, outils_sz.width() + bords)
             longueur_voulue = self.logo_btn.height() + onglets.height() + rangee + outils_sz.height() + self.tout.spacing() * 3 + bords + 24 * nb_cats
-            cote = max(cote, onglets.width() + bords, outils_sz.width() + bords)
         etendue = ecran.width() if horiz else ecran.height()
         if self.r.longueur:
             longueur_voulue = int(etendue * self.r.longueur / 100)
@@ -984,17 +1011,17 @@ class Barre(QWidget):
             y = ecran.y() - self.marge_ombre if self.r.bord == "haut" else ecran.bottom() - cote + self.marge_ombre + 1
             geo = QRect(x, y, longueur, cote)
             if self.r.bord == "haut":
-                bande = QRect(x, reel.y(), longueur, max(8, ecran.y() - reel.y() + 8))
+                bande = QRect(reel.x(), reel.y(), reel.width(), max(12, ecran.y() - reel.y() + 12))
             else:
-                bande = QRect(x, ecran.bottom() - 8, longueur, max(8, reel.bottom() - ecran.bottom() + 9))
+                bande = QRect(reel.x(), ecran.bottom() - 12, reel.width(), max(12, reel.bottom() - ecran.bottom() + 13))
         else:
             y = ecran.y() + (ecran.height() - longueur) // 2
             x = ecran.x() - self.marge_ombre if self.r.bord == "gauche" else ecran.right() - cote + self.marge_ombre + 1
             geo = QRect(x, y, cote, longueur)
             if self.r.bord == "gauche":
-                bande = QRect(reel.x(), y, max(8, ecran.x() - reel.x() + 8), longueur)
+                bande = QRect(reel.x() - 6, reel.y(), max(16, ecran.x() - reel.x() + 18), reel.height())
             else:
-                bande = QRect(ecran.right() - 8, y, max(8, reel.right() - ecran.right() + 9), longueur)
+                bande = QRect(ecran.right() - 12, reel.y(), max(16, reel.right() - ecran.right() + 18), reel.height())
         self.zone_appel = bande
         self.setGeometry(geo)
         self.setVisible(not (self.r.masquage and self.repliee))
