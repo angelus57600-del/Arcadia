@@ -1,0 +1,36 @@
+[Setup]
+AppId={{8E9D5C31-3D7B-4B7A-9F2C-5E7D2B1A4C90}
+AppName=Arcadia
+AppVersion=2.1.0
+AppPublisher=Angelus
+DefaultDirName={localappdata}\Programs\Arcadia
+DefaultGroupName=Arcadia
+PrivilegesRequired=lowest
+OutputDir=c:\Logiciels IA\Arcadia
+OutputBaseFilename=Arcadia_Setup_2.1.0
+SetupIconFile=c:\Logiciels IA\Arcadia\barre.ico
+UninstallDisplayIcon={app}\Arcadia.exe
+Compression=lzma2
+SolidCompression=yes
+CloseApplications=force
+CloseApplicationsFilter=Arcadia.exe
+
+[Languages]
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+
+[InstallDelete]
+; Supprime l'ancien dossier _internal de l'ancienne version si present
+Type: filesandordirs; Name: "{app}\_internal"
+
+[Files]
+Source: "c:\Logiciels IA\Arcadia\Arcadia.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "c:\Logiciels IA\Arcadia\arcadia.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "c:\Logiciels IA\Arcadia\barre.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\Arcadia"; Filename: "{app}\Arcadia.exe"; IconFilename: "{app}\barre.ico"
+Name: "{autodesktop}\Arcadia"; Filename: "{app}\Arcadia.exe"; Parameters: "--ouvrir"; IconFilename: "{app}\barre.ico"
+Name: "{userstartup}\Arcadia"; Filename: "{app}\Arcadia.exe"; IconFilename: "{app}\barre.ico"
+
+[Run]
+Filename: "{app}\Arcadia.exe"; Parameters: "--ouvrir"; Description: "Lancer Arcadia"; Flags: nowait postinstall skipifsilent

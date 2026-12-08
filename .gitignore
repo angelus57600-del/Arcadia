@@ -6,6 +6,7 @@ raccourcis/
 ordre.json
 reglages.json
 Arcadia.exe
+Arcadia_Setup_*.exe
 build/
 dist/
 *.spec
