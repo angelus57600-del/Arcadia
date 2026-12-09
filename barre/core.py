@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERSION = "2.1.5"
+VERSION = "2.1.6"
 URL_MAJ_DEFAUT = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
 _EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 _DEV_DIR = Path(r"C:\Logiciels IA\Arcadia")
@@ -399,14 +399,19 @@ def telecharger_et_lancer_maj(url_dl: str, est_installateur: bool) -> None:
     req = urllib.request.Request(url_dl, headers={"User-Agent": f"Arcadia/{VERSION}"})
     with urllib.request.urlopen(req, timeout=60) as resp, cible.open("wb") as out:
         shutil.copyfileobj(resp, out)
+    bat = Path(tempfile.gettempdir()) / "arcadia_maj.bat"
     if est_installateur:
-        # Laisse Arcadia se fermer proprement avant de lancer l'installateur (evite conflit/ecran noir).
-        cmd = f'timeout /t 2 /nobreak >nul & start "" "{cible}" /SILENT /NORESTART'
-        subprocess.Popen(["cmd", "/c", cmd], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # Laisse Arcadia se fermer proprement avant de lancer l'installateur via un .bat sans guillemets imbriques.
+        contenu = f'@echo off\r\ntimeout /t 2 /nobreak >nul\r\n"{cible}" /SILENT /NORESTART\r\n'
     else:
         exe_actuel = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else (ICI / "Arcadia.exe")
-        cmd = f'timeout /t 2 /nobreak >nul & move /y "{cible}" "{exe_actuel}" & start "" "{exe_actuel}" --ouvrir'
-        subprocess.Popen(["cmd", "/c", cmd], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        contenu = (
+            f'@echo off\r\ntimeout /t 2 /nobreak >nul\r\n'
+            f'move /y "{cible}" "{exe_actuel}" >nul\r\n'
+            f'start "" "{exe_actuel}" --ouvrir\r\n'
+        )
+    bat.write_text(contenu, encoding="utf-8")
+    subprocess.Popen(["cmd", "/c", str(bat)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def exporter_config(destination: Path) -> None:
