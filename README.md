@@ -1,4 +1,4 @@
-# Arcadia (v2.1.6)
+# Arcadia (v2.1.5)
 
 Barre de lancement flottante et rétractable pour Windows.
 
@@ -15,7 +15,7 @@ Barre de lancement flottante et rétractable pour Windows.
    ```powershell
    py -3.12 -m PyInstaller --noconfirm --clean --noconsole --onefile --icon barre.ico --name Arcadia barre\__main__.py
    ```
-2. **Compiler l'installateur** (`Arcadia_Setup_2.1.6.exe` via Inno Setup) :
+2. **Compiler l'installateur** (`Arcadia_Setup_2.1.5.exe` via Inno Setup) :
    ```powershell
    & "C:\Logiciels IA\Smart EXE Builder\programme\_moteur\inno\ISCC.exe" arcadia.iss
    ```
