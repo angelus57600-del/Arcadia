@@ -407,6 +407,36 @@ class ZoneDefilante(QScrollArea):
         super().wheelEvent(e)
 
 
+class BoutonAjouter(QPushButton):
+    """Petit bouton '+' dessine : ouvre le selecteur pour ajouter un logiciel."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(24, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Ajouter un logiciel ou un jeu à la barre")
+        self._survol = False
+
+    def enterEvent(self, _e) -> None:
+        self._survol = True
+        self.update()
+
+    def leaveEvent(self, _e) -> None:
+        self._survol = False
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        accent = QColor(getattr(getattr(self.window(), "r", None), "accent", "#2ee6c8"))
+        c = accent if self._survol else QColor("#9fb0c2")
+        stylo = QPen(c, 2.6)
+        stylo.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(stylo)
+        p.drawLine(QPointF(12, 5), QPointF(12, 19))
+        p.drawLine(QPointF(5, 12), QPointF(19, 12))
+
+
 class BoutonFirefox(QPushButton):
     """Bouton compact orange pour lancer une recherche Google dans Firefox."""
 
@@ -772,6 +802,9 @@ class Barre(QWidget):
         self.btn_maj.clicked.connect(self._ouvrir_maj)
         self.btn_maj.hide()
 
+        self.btn_ajouter = BoutonAjouter()
+        self.btn_ajouter.clicked.connect(self._ouvrir_ajouter)
+
         self.bloc_outils = QWidget()
         self.layout_outils = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.bloc_outils)
         self.layout_outils.setContentsMargins(0, 0, 0, 0)
@@ -779,6 +812,7 @@ class Barre(QWidget):
         self.layout_outils.addWidget(self.recherche)
         self.layout_outils.addWidget(self.btn_maj)
         self.layout_outils.addWidget(self.loupe)
+        self.layout_outils.addWidget(self.btn_ajouter)
         self.layout_outils.addWidget(self.roue)
 
         self.tout.addWidget(self.logo_btn, 0, Qt.AlignmentFlag.AlignCenter)
@@ -816,22 +850,12 @@ class Barre(QWidget):
         return [c for c in liste if texte in core.nom(c).lower()] if texte else liste
 
     def _basculer_recherche(self) -> None:
-        if self.r.affichage_en_ligne:
-            self.activateWindow()
-            self.recherche.setFocus()
-            self.recherche.selectAll()
+        if self.recherche.text().strip():
+            self._lancer_premier()
             return
-        if self.recherche.isVisible():
-            self.recherche.clear()
-            self.recherche.hide()
-            self.btn_firefox.hide()
-            self.remplir()
-            return
-        self.recherche.show()
-        self.btn_firefox.show()
-        self.remplir()
         self.activateWindow()
         self.recherche.setFocus()
+        self.recherche.selectAll()
 
     def _lancer_premier(self) -> None:
         cats = core.categories() if self.r.affichage_en_ligne else [self.r.categorie]
@@ -884,8 +908,9 @@ class Barre(QWidget):
             bouton.setVisible(not en_ligne)
         self.recherche.setVisible(True)
         self.btn_firefox.setVisible(False)
-        self.loupe.setVisible(False)
-        self.recherche.setFixedWidth(155 if horiz else 108)
+        self.loupe.setVisible(True)
+        self.btn_ajouter.setVisible(True)
+        self.recherche.setFixedWidth(155 if horiz else 96)
 
         self.zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded if horiz else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.zone.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if horiz else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -1455,6 +1480,13 @@ class Barre(QWidget):
         core.indexer_raccourcis()
         self.remplir()
 
+    def _ouvrir_ajouter(self) -> None:
+        dlg = DialogueAjouterProgramme(self.r.categorie, self.r.accent, None)
+        dlg.setWindowFlags(dlg.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
+        self._centrer_dialogue(dlg)
+        if dlg.exec():
+            self.remplir()
+
     def _ouvrir_organiser(self) -> None:
         dlg = DialogueOrganiser(self.r.accent, None)
         dlg.setWindowFlags(dlg.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
@@ -1535,6 +1567,80 @@ class Barre(QWidget):
             if chemin.is_file() and chemin.suffix.lower() in core.EXTENSIONS:
                 core.ajouter(chemin, cat_cible)
         self.remplir()
+
+
+class DialogueAjouterProgramme(QDialog):
+    """Permet d'ajouter directement un logiciel du Menu Demarrer ou un .exe/.lnk a la barre."""
+
+    def __init__(self, cat_defaut: str, accent: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Arcadia — Ajouter un logiciel")
+        self.resize(520, 440)
+        self.setStyleSheet(STYLE_MENUS + f"""
+            QLineEdit {{ background: #141b26; color: #f2f5f8; border: 1px solid {accent}; border-radius: 7px; padding: 6px 10px; }}
+            QListWidget {{ background: #141b26; color: #dfe7ef; border: 1px solid #2a3644; border-radius: 8px; padding: 4px; }}
+            QListWidget::item {{ padding: 5px 8px; border-radius: 5px; }}
+            QListWidget::item:selected {{ background: {accent}; color: #0b1016; font-weight: 600; }}
+        """)
+        lay = QVBoxLayout(self)
+        haut = QHBoxLayout()
+        self.filtre = QLineEdit()
+        self.filtre.setPlaceholderText("Filtrer les logiciels installés (ex: Firefox, Steam)…")
+        self.filtre.textChanged.connect(self._filtrer)
+        self.combo_cat = QComboBox()
+        for c in core.categories():
+            self.combo_cat.addItem(c)
+        self.combo_cat.setCurrentText(cat_defaut)
+        haut.addWidget(self.filtre, 1)
+        haut.addWidget(self.combo_cat)
+        lay.addLayout(haut)
+
+        self.liste = QListWidget()
+        self.liste.setIconSize(QSize(22, 22))
+        self.liste.itemDoubleClicked.connect(lambda _it: self._ajouter_selection())
+        lay.addWidget(self.liste, 1)
+
+        self._tous = core.programmes_menu_demarrer()
+        self._filtrer("")
+
+        bas = QHBoxLayout()
+        b_parcourir = QPushButton("Parcourir un fichier (.exe, .lnk)…")
+        b_parcourir.clicked.connect(self._parcourir)
+        bas.addWidget(b_parcourir)
+        bas.addStretch(1)
+        b_add = QPushButton("Ajouter à la barre")
+        b_add.clicked.connect(self._ajouter_selection)
+        bas.addWidget(b_add)
+        lay.addLayout(bas)
+
+    def _filtrer(self, texte: str) -> None:
+        q = texte.strip().lower()
+        self.liste.clear()
+        for p in self._tous:
+            if q and q not in p.stem.lower():
+                continue
+            it = QListWidgetItem(icone_de(p), p.stem)
+            it.setData(Qt.ItemDataRole.UserRole, str(p))
+            self.liste.addItem(it)
+
+    def _ajouter_selection(self) -> None:
+        items = self.liste.selectedItems()
+        if not items:
+            return
+        cat = self.combo_cat.currentText()
+        for it in items:
+            core.ajouter(Path(it.data(Qt.ItemDataRole.UserRole)), cat, deplacer=False)
+        self.accept()
+
+    def _parcourir(self) -> None:
+        cat = self.combo_cat.currentText()
+        chemin, _ = QFileDialog.getOpenFileName(
+            self, "Choisir un logiciel ou raccourci", str(core.ICI),
+            "Programmes & raccourcis (*.exe *.lnk *.url *.bat *.cmd *.vbs *.ps1)"
+        )
+        if chemin:
+            core.ajouter(Path(chemin), cat, deplacer=False)
+            self.accept()
 
 
 class DialogueOrganiser(QDialog):

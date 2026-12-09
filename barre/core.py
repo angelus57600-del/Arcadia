@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERSION = "2.1.3"
+VERSION = "2.1.4"
 URL_MAJ_DEFAUT = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
 _EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 _DEV_DIR = Path(r"C:\Logiciels IA\Arcadia")
@@ -188,6 +188,26 @@ def changer_categorie(chemin: Path, categorie: str) -> Path:
     cible = _libre(dossier(categorie) / chemin.name)
     shutil.move(str(chemin), cible)
     return cible
+
+
+def programmes_menu_demarrer() -> list[Path]:
+    """Liste les raccourcis d'applications presents dans le Menu Demarrer Windows."""
+    racines = [
+        Path(os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs")),
+        Path(os.path.expandvars(r"%ProgramData%\Microsoft\Windows\Start Menu\Programs")),
+    ]
+    vus: dict[str, Path] = {}
+    for r in racines:
+        if not r.is_dir():
+            continue
+        for f in r.rglob("*"):
+            if not f.is_file() or f.suffix.lower() not in (".lnk", ".url"):
+                continue
+            low = f.stem.lower()
+            if any(mot in low for mot in ("uninstall", "désinstaller", "desinstaller", "readme", "aide", "help")):
+                continue
+            vus.setdefault(low, f)
+    return sorted(vus.values(), key=lambda p: p.stem.lower())
 
 
 def bureau() -> Path:
