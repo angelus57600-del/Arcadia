@@ -752,6 +752,17 @@ class Barre(QWidget):
         self.logo_btn.setStyleSheet("background: transparent; border: none; padding: 0px;")
         self.logo_btn.clicked.connect(lambda: self._menu_principal(self.logo_btn.mapToGlobal(self.logo_btn.rect().bottomLeft())))
 
+        self.bloc_logo = QWidget()
+        self.bloc_logo.setStyleSheet("background: transparent;")
+        bl = QVBoxLayout(self.bloc_logo)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(1)
+        bl.addWidget(self.logo_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        self.lbl_version = QLabel(f"v{core.VERSION}")
+        self.lbl_version.setStyleSheet("color: #9fb0c2; font-size: 6.5pt; font-weight: 600; background: transparent;")
+        self.lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bl.addWidget(self.lbl_version, 0, Qt.AlignmentFlag.AlignCenter)
+
         self.zone = ZoneDefilante()
         self.zone.setWidgetResizable(True)
         self.zone.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -815,7 +826,7 @@ class Barre(QWidget):
         self.layout_outils.addWidget(self.btn_ajouter)
         self.layout_outils.addWidget(self.roue)
 
-        self.tout.addWidget(self.logo_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        self.tout.addWidget(self.bloc_logo, 0, Qt.AlignmentFlag.AlignCenter)
         self.tout.addLayout(self.tetes)
         self.tout.addWidget(self.conteneur_ligne, 1)
         self.tout.addWidget(self.zone, 1)
@@ -1087,15 +1098,15 @@ class Barre(QWidget):
         pas = (w_icone if horiz else h_icone) + 4
         if horiz:
             rangee = n * pas + max(0, nb_cats - 1) * 16
-            longueur_voulue = self.logo_btn.width() + onglets.width() + rangee + outils_sz.width() + self.tout.spacing() * 3 + bords + 16
-            cote = max(cote, onglets.height() + bords, outils_sz.height() + bords)
+            longueur_voulue = self.bloc_logo.sizeHint().width() + onglets.width() + rangee + outils_sz.width() + self.tout.spacing() * 3 + bords + 16
+            cote = max(cote, self.bloc_logo.sizeHint().height() + bords, onglets.height() + bords, outils_sz.height() + bords)
         else:
             largeur_dispo = max(w_icone * 3 + 24, outils_sz.width() + 8)
             cols = max(2, largeur_dispo // (w_icone + 6))
             lignes = math.ceil(n / cols) if not self.r.affichage_en_ligne else n
             rangee = lignes * (h_icone + 6) + max(0, nb_cats - 1) * 16
             cote = max(cote, largeur_dispo + bords, onglets.width() + bords, outils_sz.width() + bords)
-            longueur_voulue = self.logo_btn.height() + onglets.height() + rangee + outils_sz.height() + self.tout.spacing() * 3 + bords + 24 * nb_cats
+            longueur_voulue = self.bloc_logo.sizeHint().height() + onglets.height() + rangee + outils_sz.height() + self.tout.spacing() * 3 + bords + 24 * nb_cats
         etendue = ecran.width() if horiz else ecran.height()
         if self.r.longueur:
             longueur_voulue = int(etendue * self.r.longueur / 100)
