@@ -1,4 +1,4 @@
-# Arcadia (v2.1.6)
+# Arcadia (v2.1.7)
 
 Barre de lancement flottante et rétractable pour Windows.
 
@@ -8,6 +8,8 @@ Barre de lancement flottante et rétractable pour Windows.
 - **Navigation fluide** : défilement à la molette de la souris sur les icônes et la barre.
 - **Recherche locale & Google (Firefox)** : filtrage instantané des raccourcis + lancement direct d'une recherche Google dans un nouvel onglet Firefox (`G` ou `Ctrl+Entrée`).
 - **Fenêtre flottante des paramètres** : ouverte au centre de l'écran via la roue dentée (`⚙`), déplaçable à la souris, avec mémorisation de position et sous-fenêtres centrées.
+- **Bureau toujours vide** : les raccourcis posés sur le bureau sont rangés automatiquement dans la barre (doublons envoyés à la Corbeille), sans aucune fenêtre bloquante.
+- **Icônes réparées** : une icône cassée est réparée avec le Menu Démarrer ; sinon elle est grisée et un clic propose, sous la barre, de supprimer l'icône inactive.
 - **Mises à jour** : vérification automatique via GitHub Releases (`angelus57600-del/Arcadia`).
 
 ## Compilation et Installateur
@@ -15,7 +17,7 @@ Barre de lancement flottante et rétractable pour Windows.
    ```powershell
    py -3.12 -m PyInstaller --noconfirm --clean --noconsole --onefile --icon barre.ico --name Arcadia barre\__main__.py
    ```
-2. **Compiler l'installateur** (`Arcadia_Setup_2.1.6.exe` via Inno Setup) :
+2. **Compiler l'installateur** (`Arcadia_Setup_2.1.7.exe` via Inno Setup) :
    ```powershell
    & "C:\Logiciels IA\Smart EXE Builder\programme\_moteur\inno\ISCC.exe" arcadia.iss
    ```

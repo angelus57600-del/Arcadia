@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERSION = "2.1.6"
+VERSION = "2.1.7"
 URL_MAJ_DEFAUT = "https://api.github.com/repos/angelus57600-del/Arcadia/releases/latest"
 _EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 _DEV_DIR = Path(r"C:\Logiciels IA\Arcadia")
@@ -466,6 +466,155 @@ def infos_raccourci(chemin: Path) -> tuple[str, str]:
     if not _INDEX_LNK:
         indexer_raccourcis()
     return _INDEX_LNK.get(str(chemin).lower(), ("", ""))
+
+
+# ------------------------------------------------------------ icones inactives / reparation
+def cibles_lnk(fichiers: list[Path]) -> dict[str, str]:
+    """Cible (TargetPath) de chaque .lnk, en un seul appel PowerShell. Cle : chemin en minuscules."""
+    import tempfile
+    lnks = [str(f) for f in fichiers if f.suffix.lower() == ".lnk"]
+    if not lnks:
+        return {}
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8-sig") as t:
+        t.write("\n".join(lnks))
+        liste = t.name
+    script = (
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+        "$sh=New-Object -ComObject WScript.Shell;"
+        f"Get-Content -LiteralPath '{liste}' -Encoding UTF8 | ForEach-Object {{"
+        "try { $s=$sh.CreateShortcut($_); Write-Output ($_+[char]9+$s.TargetPath) } catch {} }"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        sortie = res.stdout
+    except (OSError, subprocess.SubprocessError):
+        sortie = ""
+    finally:
+        try:
+            os.unlink(liste)
+        except OSError:
+            pass
+    cibles: dict[str, str] = {}
+    for ligne in sortie.splitlines():
+        if "\t" in ligne:
+            lien, cible = ligne.split("\t", 1)
+            cibles[lien.strip().lower()] = cible.strip()
+    return cibles
+
+
+def jeux_steam_installes() -> set[str] | None:
+    """Numeros des jeux Steam installes (appmanifest_*.acf), ou None si Steam est introuvable."""
+    import re
+    racines: list[Path] = []
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            racines.append(Path(winreg.QueryValueEx(k, "SteamPath")[0]))
+    except OSError:
+        pass
+    racines += [Path(os.path.expandvars(r"%ProgramFiles(x86)%\Steam")), Path(os.path.expandvars(r"%ProgramFiles%\Steam"))]
+    steam = next((r for r in racines if (r / "steamapps").is_dir()), None)
+    if steam is None:
+        return None
+    bibliotheques = {steam / "steamapps"}
+    try:
+        vdf = (steam / "steamapps" / "libraryfolders.vdf").read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r'"path"\s+"([^"]+)"', vdf):
+            bibliotheques.add(Path(m.group(1).replace("\\\\", "\\")) / "steamapps")
+    except OSError:
+        pass
+    ids: set[str] = set()
+    for b in bibliotheques:
+        try:
+            ids.update(f.stem.split("_", 1)[1] for f in b.glob("appmanifest_*.acf"))
+        except OSError:
+            pass
+    return ids
+
+
+def _chemin_disparu(cible: str) -> bool:
+    """Vrai seulement si on est sur que la cible a disparu (un disque debranche ne compte pas)."""
+    if not cible or "://" in cible or cible.lower().startswith("shell:"):
+        return False
+    p = Path(os.path.expandvars(cible))
+    if not p.is_absolute():
+        return False
+    if p.anchor and not Path(p.anchor).exists():
+        return False  # disque externe absent : l'icone n'est pas cassee pour autant
+    return not p.exists()
+
+
+def est_inactif(chemin: Path, cibles: dict[str, str], steam: set[str] | None) -> bool:
+    """Icone dont le logiciel ou le jeu n'existe plus."""
+    import re
+    ext = chemin.suffix.lower()
+    if not chemin.exists():
+        return True
+    if ext == ".lnk":
+        return _chemin_disparu(cibles.get(str(chemin).lower(), ""))
+    if ext == ".url":
+        try:
+            texte = chemin.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return False
+        m = re.search(r"^URL=(.+)$", texte, re.MULTILINE | re.IGNORECASE)
+        url = m.group(1).strip() if m else ""
+        jeu = re.match(r"steam://rungameid/(\d+)", url, re.IGNORECASE)
+        if jeu and steam is not None and int(jeu.group(1)) <= 0xFFFFFFFF:
+            return jeu.group(1) not in steam  # les jeux « non Steam » ont des numeros geants : ignores
+        if url.lower().startswith("file:///"):
+            return _chemin_disparu(urllib.parse.unquote(url[8:]).replace("/", "\\"))
+    return False
+
+
+def elements_barre() -> list[Path]:
+    return [f for cat in categories() for f in elements(cat)]
+
+
+def remplacer_icone(ancienne: Path, nouvelle_source: Path) -> Path:
+    """Remplace une icone cassee par une copie d'un raccourci valide, en gardant sa place dans la barre."""
+    cible = ancienne.with_name(ancienne.stem + nouvelle_source.suffix)
+    shutil.copy2(nouvelle_source, cible)
+    if cible != ancienne and ancienne.exists():
+        ancienne.unlink()
+        ordre = lire_ordre().get(ancienne.parent.name)
+        if ordre and ancienne.name in ordre:
+            ordre[ordre.index(ancienne.name)] = cible.name
+            ecrire_ordre(ancienne.parent.name, ordre)
+    _INDEX_LNK.clear()
+    return cible
+
+
+def verifier_et_reparer() -> tuple[list[Path], list[str]]:
+    """Repare les icones cassees avec le Menu Demarrer quand c'est possible.
+    Retourne (icones toujours inactives, noms des icones reparees)."""
+    barre = elements_barre()
+    menu = programmes_menu_demarrer()
+    cibles = cibles_lnk(barre + menu)
+    steam = jeux_steam_installes()
+    valides: dict[str, Path] = {}
+    for m in menu:
+        if not est_inactif(m, cibles, steam):
+            valides.setdefault(_cle_doublon(m), m)
+    inactifs: list[Path] = []
+    repares: list[str] = []
+    for f in barre:
+        if not est_inactif(f, cibles, steam):
+            continue
+        source = valides.get(_cle_doublon(f))
+        if source is not None:
+            try:
+                remplacer_icone(f, source)
+                repares.append(nom(f))
+                continue
+            except OSError:
+                pass
+        inactifs.append(f)
+    return inactifs, repares
 
 
 def creer_raccourci(cible: Path, lien: Path) -> None:

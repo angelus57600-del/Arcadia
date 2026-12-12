@@ -62,6 +62,7 @@ def couleur(code: str, alpha: int | None = None) -> QColor:
 
 
 _CACHE_ICONES: dict[tuple[str, int], QIcon] = {}
+INACTIFS: set[str] = set()  # icones dont le logiciel a disparu (mises a jour par l'entretien automatique)
 _PALETTE_MONO = ("#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#0284c7", "#4f46e5", "#059669")
 
 
@@ -278,7 +279,17 @@ class Icone(QWidget):
             zoom *= 1.0 + 0.18 * self._clic * (1 - self._clic) * 4 / 2  # rebond
         cote = self.r.taille * zoom
         image = self.icone.pixmap(QSize(256, 256))
+        inactive = str(self.chemin) in INACTIFS
+        if inactive:
+            p.setOpacity(0.35)  # logiciel disparu : icone grisee
         p.drawPixmap(QRectF(centre.x() - cote / 2, centre.y() - cote / 2, cote, cote), image, QRectF(image.rect()))
+        if inactive:
+            p.setOpacity(1.0)
+            d = max(8.0, self.r.taille * 0.28)
+            pastille = QRectF(centre.x() + cote / 2 - d * 0.8, centre.y() - cote / 2 - d * 0.2, d, d)
+            p.setPen(QPen(QColor("#0b1016"), 1.5))
+            p.setBrush(QColor("#ef4444"))
+            p.drawEllipse(pastille)
         if self.r.afficher_noms:
             p.setFont(QFont("Segoe UI", 8))
             p.setPen(couleur(self.r.accent) if s > 0.3 else QColor("#dfe7ef"))
@@ -711,6 +722,128 @@ class PanneauParametres(QWidget):
         self.activateWindow()
 
 
+class AvisBarre(QWidget):
+    """Message NON bloquant, affiche juste sous la barre (au-dessus si elle est en bas).
+    Une fenetre modale passait derriere la barre (toujours au premier plan) et bloquait tout."""
+
+    def __init__(self, barre: "Barre") -> None:
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self.barre = barre
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.est_question = False
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 12, 12, 12)
+        lay.setSpacing(10)
+        self.texte = QLabel()
+        self.texte.setWordWrap(True)
+        self.texte.setMinimumWidth(260)
+        self.texte.setMaximumWidth(480)
+        lay.addWidget(self.texte, 1)
+        self.zone_boutons = QHBoxLayout()
+        self.zone_boutons.setSpacing(6)
+        lay.addLayout(self.zone_boutons)
+        self.btn_fermer = QPushButton("✕")
+        self.btn_fermer.setFixedSize(24, 24)
+        self.btn_fermer.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fermer.clicked.connect(self.hide)
+        lay.addWidget(self.btn_fermer, 0, Qt.AlignmentFlag.AlignTop)
+        self.minuteur = QTimer(self, singleShot=True)
+        self.minuteur.timeout.connect(self.hide)
+        self.garde = QTimer(self, interval=400)  # reste toujours AU-DESSUS de la barre
+        self.garde.timeout.connect(self.raise_)
+
+    def afficher(self, texte: str, boutons: tuple = (), duree_ms: int = 7000) -> None:
+        """boutons : ((libelle, action, principal), ...). Sans bouton, le message s'efface seul."""
+        while self.zone_boutons.count():
+            w = self.zone_boutons.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        a = self.barre.r.accent
+        for libelle, action, principal in boutons:
+            b = QPushButton(libelle)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet(
+                f"QPushButton {{ background: {a if principal else 'rgba(255,255,255,18)'}; color: {'#0b1016' if principal else '#f2f5f8'};"
+                f" border: 1px solid {a}; border-radius: 7px; padding: 5px 14px; font-weight: 600; }}"
+                "QPushButton:hover { background: #f2f5f8; color: #0b1016; }"
+            )
+            b.clicked.connect(lambda _=False, act=action: (self.hide(), act()))
+            self.zone_boutons.addWidget(b)
+        self.btn_fermer.setStyleSheet(
+            "QPushButton { background: transparent; color: #9fb0c2; border: none; font-size: 11pt; }"
+            "QPushButton:hover { color: #f2f5f8; }"
+        )
+        self.texte.setStyleSheet("color: #f2f5f8; font-family: 'Segoe UI'; font-size: 10pt; background: transparent;")
+        self.texte.setText(texte)
+        self.est_question = bool(boutons)
+        self.adjustSize()
+        self._placer()
+        self.show()
+        self.raise_()
+        self.garde.start()
+        if boutons or not duree_ms:
+            self.minuteur.stop()
+        else:
+            self.minuteur.start(duree_ms)
+
+    def _placer(self) -> None:
+        b = self.barre
+        g, m = b.geometry(), b.marge_ombre
+        ecran = b._ecran_cible()
+        w, h = self.width(), self.height()
+        visible = b.isVisible()
+        bord = b.r.bord
+        if bord == "haut":
+            x, y = g.center().x() - w // 2, (g.bottom() - m + 8) if visible else ecran.top() + 8
+        elif bord == "bas":
+            x, y = g.center().x() - w // 2, (g.top() + m - 8 - h) if visible else ecran.bottom() - h - 8
+        elif bord == "gauche":
+            x, y = (g.right() - m + 8) if visible else ecran.left() + 8, g.center().y() - h // 2
+        else:
+            x, y = (g.left() + m - 8 - w) if visible else ecran.right() - w - 8, g.center().y() - h // 2
+        x = max(ecran.left() + 4, min(x, ecran.right() - w - 4))
+        y = max(ecran.top() + 4, min(y, ecran.bottom() - h - 4))
+        self.move(x, y)
+
+    def hideEvent(self, e) -> None:
+        self.garde.stop()
+        self.minuteur.stop()
+        self.est_question = False
+        super().hideEvent(e)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cadre = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(couleur(self.barre.r.accent), 1.4))
+        p.setBrush(couleur(self.barre.r.fond, 245))
+        p.drawRoundedRect(cadre, 12, 12)
+
+
+class TravailleurEntretien(QThread):
+    """En arriere-plan (la barre ne gele jamais) : vide le bureau dans la barre,
+    puis repare ou repere les icones dont le logiciel a disparu."""
+
+    fini = Signal(object, object, object)  # bilan du rangement, icones inactives (ou None), icones reparees
+
+    def run(self) -> None:
+        from barre import ranger
+        try:
+            bilan = ranger.ranger()
+        except Exception:
+            import traceback
+            journal("ERREUR rangement\n" + traceback.format_exc())
+            bilan = ranger.Bilan()
+        try:
+            inactifs, repares = core.verifier_et_reparer()
+        except Exception:
+            import traceback
+            journal("ERREUR verification icones\n" + traceback.format_exc())
+            inactifs, repares = None, []
+        self.fini.emit(bilan, inactifs, repares)
+
+
 class Barre(QWidget):
     def __init__(self) -> None:
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
@@ -737,6 +870,22 @@ class Barre(QWidget):
         self.filtre_hotkey.activer(self.r.raccourci_clavier)
         self.appliquer()
         QTimer.singleShot(1500, lambda: self._verifier_maj(silencieux=True))
+        # Entretien automatique : bureau vide (tout va dans la barre) et icones cassees reparees.
+        self.avis = AvisBarre(self)
+        self._entretien_thread: TravailleurEntretien | None = None
+        self._entretien_a_refaire = False
+        self._entretien_bavard = False
+        self._restes_signales: set[str] = set()
+        self._attente_bureau = QTimer(self, singleShot=True, interval=2500)  # regroupe les changements
+        self._attente_bureau.timeout.connect(self._entretien)
+        from barre.ranger import bureau_public
+        bureaux = [str(d) for d in (core.bureau(), bureau_public()) if d.is_dir()]
+        self.surveillant_bureau = QFileSystemWatcher(bureaux, self)
+        self.surveillant_bureau.directoryChanged.connect(lambda _d: self._attente_bureau.start())
+        self._entretien_regulier = QTimer(self, interval=10 * 60 * 1000)  # logiciels installes/desinstalles
+        self._entretien_regulier.timeout.connect(self._entretien)
+        self._entretien_regulier.start()
+        QTimer.singleShot(3000, self._entretien)
 
     # ------------------------------------------------------------ construction
     def _construire(self) -> None:
@@ -1190,8 +1339,9 @@ class Barre(QWidget):
         panneau = getattr(self, "_panneau_params", None)
         if (QApplication.activePopupWidget() or QApplication.activeModalWidget()
                 or (panneau is not None and panneau.isVisible())
-                or (self.recherche.isVisible() and self.recherche.hasFocus())):
-            return  # menu ou fenetre Style ouverts : on ne bouge pas
+                or (self.recherche.isVisible() and self.recherche.hasFocus())
+                or (getattr(self, "avis", None) is not None and self.avis.est_question and self.avis.isVisible())):
+            return  # menu, fenetre Style ou question sous la barre : on ne bouge pas
         pos = QCursor.pos()
         if not self.repliee:
             # Tolerance : marge de 40 px et `delai_sortie` s hors de la barre avant de la cacher
@@ -1294,10 +1444,81 @@ class Barre(QWidget):
         self._panneau_params.ouvrir()
 
     def _lancer(self, chemin: Path) -> None:
+        if self._icone_disparue(chemin):
+            self._proposer_suppression(chemin)
+            return
         try:
             core.lancer(chemin)
         except OSError as exc:
-            QMessageBox.warning(self, "Arcadia", f"Impossible de lancer {core.nom(chemin)} :\n{exc}")
+            self.avis.afficher(f"Impossible de lancer « {core.nom(chemin)} » :\n{exc}", (
+                ("Supprimer l'icône", lambda: self._supprimer_inactive(chemin), False),
+                ("Fermer", lambda: None, True),
+            ))
+
+    @staticmethod
+    def _icone_disparue(chemin: Path) -> bool:
+        if str(chemin) in INACTIFS or not chemin.exists():
+            return True
+        if chemin.suffix.lower() == ".lnk":  # verification immediate, sans attendre l'entretien
+            return core._chemin_disparu(core.infos_raccourci(chemin)[0])
+        return False
+
+    def _proposer_suppression(self, chemin: Path) -> None:
+        # Sans cela, Windows ouvre sa propre fenetre « Probleme de raccourci », cachee derriere la barre.
+        self.avis.afficher(
+            f"« {core.nom(chemin)} » est introuvable : le logiciel a été désinstallé ou déplacé.\n"
+            "Voulez-vous supprimer l'icône inactive ?",
+            (("Supprimer", lambda: self._supprimer_inactive(chemin), True),
+             ("Garder", lambda: None, False)),
+        )
+
+    def _supprimer_inactive(self, chemin: Path) -> None:
+        try:
+            if chemin.exists():
+                core.mettre_a_la_corbeille(chemin)
+            INACTIFS.discard(str(chemin))
+            self.remplir()
+            self.avis.afficher(f"Icône « {core.nom(chemin)} » supprimée (récupérable dans la Corbeille).", duree_ms=4000)
+        except OSError as exc:
+            self.avis.afficher(f"Impossible de supprimer l'icône :\n{exc}")
+
+    # ------------------------------------------------------------ entretien automatique
+    def _entretien(self, bavard: bool = False) -> None:
+        """Lance l'entretien en arriere-plan ; s'il tourne deja, il sera refait juste apres."""
+        self._entretien_bavard = self._entretien_bavard or bavard
+        if self._entretien_thread is not None and self._entretien_thread.isRunning():
+            self._entretien_a_refaire = True
+            return
+        self._entretien_thread = TravailleurEntretien(self)
+        self._entretien_thread.fini.connect(self._fin_entretien)
+        self._entretien_thread.start()
+
+    def _fin_entretien(self, bilan, inactifs, repares) -> None:
+        if inactifs is not None:
+            INACTIFS.clear()
+            INACTIFS.update(str(f) for f in inactifs)
+        if repares or bilan.repares:
+            _CACHE_ICONES.clear()  # icones remplacees : recharger leur image
+        self.remplir()
+        nouveaux_restes = set(bilan.restes) - self._restes_signales
+        self._restes_signales |= set(bilan.restes)
+        morceaux = []
+        if bilan.ranges or bilan.doublons or bilan.repares or nouveaux_restes:
+            morceaux.append(bilan.texte())
+        if repares:
+            morceaux.append(f"{len(repares)} icône(s) réparée(s) : {', '.join(repares)}.")
+        if self._entretien_bavard:
+            if not morceaux:
+                morceaux.append("Le bureau est déjà rangé.")
+            if INACTIFS:
+                morceaux.append(f"{len(INACTIFS)} icône(s) grisée(s) : logiciel introuvable "
+                                "(cliquez dessus pour la supprimer).")
+        self._entretien_bavard = False
+        if morceaux:
+            self.avis.afficher("\n".join(morceaux), duree_ms=9000)
+        if self._entretien_a_refaire:
+            self._entretien_a_refaire = False
+            QTimer.singleShot(500, self._entretien)
 
     def _lancer_admin(self, chemin: Path) -> None:
         try:
@@ -1568,10 +1789,9 @@ class Barre(QWidget):
         self.update()
 
     def _ranger_bureau(self) -> None:
-        from barre.ranger import ranger_bureau
-        bilan = ranger_bureau()
-        QMessageBox.information(self._parent_dialogue(), "Arcadia", bilan)
-        self.remplir()
+        # Plus de fenetre bloquante : le bilan s'affiche sous la barre quand le rangement est fini.
+        self.avis.afficher("Rangement du bureau et vérification des icônes…", duree_ms=0)
+        self._entretien(bavard=True)
 
     # ------------------------------------------------------------ glisser-deposer
     def dragEnterEvent(self, e) -> None:
