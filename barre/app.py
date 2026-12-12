@@ -855,10 +855,38 @@ class Barre(QWidget):
             tous: list[Path] = []
             for cat in core.categories():
                 tous.extend(c for c in core.elements(cat) if texte in core.nom(c).lower())
-            return tous
+            return tous + self._installes_trouves(texte, tous)
         cat = categorie or self.r.categorie
         liste = core.elements(cat)
         return [c for c in liste if texte in core.nom(c).lower()] if texte else liste
+
+    # Logiciels / jeux installes (Menu Demarrer), proposes dans la recherche en plus des icones de la barre.
+    _cache_installes: list[Path] = []
+    _cache_installes_t: float = 0.0
+
+    def _programmes_installes(self) -> list[Path]:
+        if time.monotonic() - self._cache_installes_t > 60 or not self._cache_installes:
+            try:
+                self._cache_installes = core.programmes_menu_demarrer()
+            except OSError:
+                self._cache_installes = []
+            self._cache_installes_t = time.monotonic()
+        return self._cache_installes
+
+    def _installes_trouves(self, texte: str, deja: list[Path]) -> list[Path]:
+        noms_barre = {core.nom(c).lower() for cat in core.categories() for c in core.elements(cat)}
+        noms_barre.update(core.nom(c).lower() for c in deja)
+        return [p for p in self._programmes_installes()
+                if texte in core.nom(p).lower() and core.nom(p).lower() not in noms_barre][:40]
+
+    @staticmethod
+    def _est_installe_externe(chemin: Path) -> bool:
+        """Vrai si l'icone vient du Menu Demarrer (pas d'un raccourci range dans la barre)."""
+        try:
+            chemin.resolve().relative_to(core.RACCOURCIS.resolve())
+            return False
+        except ValueError:
+            return True
 
     def _basculer_recherche(self) -> None:
         if self.recherche.text().strip():
@@ -874,6 +902,14 @@ class Barre(QWidget):
             liste = self._liste(cat)
             if liste:
                 self._lancer(liste[0])
+                return
+        texte = self.recherche.text().strip().lower()
+        if texte:
+            # Rien dans la barre : essaie les autres categories puis les logiciels installes.
+            trouves = self._liste() if not self.r.affichage_en_ligne else []
+            trouves = trouves or self._installes_trouves(texte, [])
+            if trouves:
+                self._lancer(trouves[0])
                 return
         # Aucun raccourci local trouve : lance Google dans Firefox automatiquement.
         self._rechercher_firefox()
@@ -1282,6 +1318,14 @@ class Barre(QWidget):
         menu = QMenu(self)
         menu.addAction("Lancer", lambda: self._lancer(chemin))
         menu.addAction("Lancer en administrateur", lambda: self._lancer_admin(chemin))
+        if self._est_installe_externe(chemin):
+            # Logiciel trouve dans le Menu Demarrer : on ne touche jamais au fichier d'origine.
+            ajout = menu.addMenu("Ajouter à la barre")
+            for c in core.categories():
+                ajout.addAction(c, lambda dest=c: (core.ajouter(chemin, dest, deplacer=False), self.remplir()))
+            menu.addAction("Ouvrir l'emplacement", lambda: core.ouvrir_emplacement(chemin))
+            menu.exec(pos)
+            return
         cat_actuelle = chemin.parent.name
         autres = [c for c in core.categories() if c != cat_actuelle]
         if len(autres) == 1:
