@@ -16,6 +16,9 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=force
 CloseApplicationsFilter=Arcadia.exe
+; Windows ne doit pas redemarrer Arcadia lui-meme : il la relancerait avec les variables
+; PyInstaller de l'ancienne version (erreur python312.dll). C'est [Run] qui la relance.
+RestartApplications=no
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
@@ -37,4 +40,4 @@ Name: "{userstartup}\Arcadia"; Filename: "{app}\Arcadia.exe"; IconFilename: "{ap
 [Run]
 ; Relance Arcadia sans les variables PyInstaller heritees de l'ancienne version (bouton MAJ),
 ; sinon elle cherche python312.dll dans le dossier _MEI supprime de l'ancienne Arcadia.
-Filename: "{cmd}"; Parameters: "/c set ""_PYI_APPLICATION_HOME_DIR="" & set ""_PYI_ARCHIVE_FILE="" & set ""_PYI_PARENT_PROCESS_LEVEL="" & set ""PYINSTALLER_RESET_ENVIRONMENT=1"" & start """" ""{app}\Arcadia.exe"" --ouvrir"; Description: "Lancer Arcadia"; Flags: nowait postinstall runhidden
+Filename: "{cmd}"; Parameters: "/c set ""_PYI_APPLICATION_HOME_DIR="" & set ""_PYI_ARCHIVE_FILE="" & set ""_PYI_PARENT_PROCESS_LEVEL="" & set ""PYINSTALLER_RESET_ENVIRONMENT=1"" & start """" ""{app}\Arcadia.exe"" --ouvrir"; Flags: nowait runhidden
